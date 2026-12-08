@@ -4,18 +4,20 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package netconf
+package netconf_test
 
 import (
 	"reflect"
 	"testing"
+
+	"github.com/jeremmfr/go-netconf/netconf"
 )
 
 func TestSSHConfigPassword(t *testing.T) {
 	user := "test"
 	password := "testPass"
 
-	res := SSHConfigPassword(user, password)
+	res := netconf.SSHConfigPassword(user, password)
 
 	// SSHConfigPassword needs to return ssh.ClientConfig
 	scpType := reflect.TypeOf(res).String()

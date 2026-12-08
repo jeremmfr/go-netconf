@@ -8,11 +8,10 @@ package netconf
 
 import (
 	"bytes"
-	"crypto/rand"
 	"encoding/xml"
 	"fmt"
-	"io"
 	"strings"
+	"uuid"
 )
 
 // RPCMessage represents an RPC Message to be sent.
@@ -24,7 +23,7 @@ type RPCMessage struct {
 // NewRPCMessage generates a new RPC Message structure with the provided methods
 func NewRPCMessage(methods []RPCMethod) *RPCMessage {
 	return &RPCMessage{
-		MessageID: msgID(),
+		MessageID: uuid.New().String(),
 		Methods:   methods,
 	}
 }
@@ -145,15 +144,4 @@ func MethodUnlock(target string) RawMethod {
 // MethodGetConfig files a NETCONF get-config source request with the remote host
 func MethodGetConfig(source string) RawMethod {
 	return RawMethod(fmt.Sprintf("<get-config><source><%s/></source></get-config>", source))
-}
-
-var msgID = uuid
-
-// uuid generates a "good enough" uuid without adding external dependencies
-func uuid() string {
-	b := make([]byte, 16)
-	_, _ = io.ReadFull(rand.Reader, b)
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }

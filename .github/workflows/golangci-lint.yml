@@ -7,10 +7,10 @@ jobs:
     name: Run
     runs-on: ubuntu-latest
     steps:
-      - name: Set up Go 1.26
+      - name: Set up Go 1.27
         uses: actions/setup-go@v7
         with:
-          go-version: 1.26
+          go-version: 1.27
           check-latest: true
         id: go
       - name: Check out code
@@ -18,5 +18,11 @@ jobs:
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.13.2
+          version: v2.15.0
           args: -v
+      - name: golangci-lint (internal/test)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          args: -v
+          working-directory: internal/test
