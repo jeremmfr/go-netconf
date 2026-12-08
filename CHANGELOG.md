@@ -1,5 +1,12 @@
 <!-- markdownlint-disable-file MD041 -->
 
+## 0.7.0 (2026-12-08)
+
+* rpc: use `uuid` package of standard library to generate message-id
+* golang: bump minimum version to v1.27
+* deps: bump golang.org/x/crypto to v0.60.0
+* deps: remove requirement on github.com/google/go-cmp (tests moved to a dedicated module)
+
 ## 0.6.0 (2025-03-14)
 
 * golang: bump minimum version to v1.23
