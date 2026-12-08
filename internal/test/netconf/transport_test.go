@@ -4,7 +4,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package netconf
+package netconf_test
 
 import (
 	"bytes"
@@ -12,6 +12,8 @@ import (
 	"io"
 	"regexp"
 	"testing"
+
+	"github.com/jeremmfr/go-netconf/netconf"
 
 	"github.com/google/go-cmp/cmp"
 )
@@ -29,15 +31,13 @@ func (nc *nilCloser) Close() error {
 	return nil
 }
 
-type transportTest struct {
-	transportBasicIO
-}
-
-func newTransportTest(input string) (*transportTest, *bytes.Buffer) {
+// newTransportTest uses TransportSSH to reach the basic IO transport methods
+// (promoted from the unexported embedded type) without a real SSH connection.
+func newTransportTest(input string) (*netconf.TransportSSH, *bytes.Buffer) {
 	testReader := bytes.NewReader([]byte(input))
 	testWriter := new(bytes.Buffer)
 
-	var t transportTest
+	var t netconf.TransportSSH
 	t.ReadWriteCloser = newNilCloser(testReader, testWriter)
 	return &t, testWriter
 }
@@ -46,7 +46,7 @@ func TestReceiveHello(t *testing.T) {
 	tt := []struct {
 		name     string
 		input    string
-		expected *HelloMessageReceive
+		expected *netconf.HelloMessageReceive
 	}{
 		{
 			name: "juniperHello",
@@ -65,7 +65,7 @@ func TestReceiveHello(t *testing.T) {
   <session-id>19313</session-id>
 </hello>
 ]]>]]>`,
-			expected: &HelloMessageReceive{
+			expected: &netconf.HelloMessageReceive{
 				XMLName:   xml.Name{Local: "hello"},
 				SessionID: 19313,
 				Capabilities: []string{
@@ -101,12 +101,12 @@ func TestReceiveHello(t *testing.T) {
 func TestSendHello(t *testing.T) {
 	tt := []struct {
 		name     string
-		input    *HelloMessageSend
+		input    *netconf.HelloMessageSend
 		expected string
 	}{
 		{
 			name:  "default",
-			input: &HelloMessageSend{Capabilities: DefaultCapabilities},
+			input: &netconf.HelloMessageSend{Capabilities: netconf.DefaultCapabilities},
 			expected: `<?xml version="1.0" encoding="UTF-8"?>
 <hello xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><capabilities><capability>urn:ietf:params:netconf:base:1.0</capability></capabilities></hello>]]>]]>
 `,

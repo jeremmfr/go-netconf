@@ -4,41 +4,43 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package netconf
+package netconf_test
 
 import (
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"testing"
+	"uuid"
+
+	"github.com/jeremmfr/go-netconf/netconf"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 )
 
-func TestRPCMessage(t *testing.T) {
-	origMsgID := msgID
-	msgID = func() string { return "00000000-0000-0000-0000-000000000000" }
-	defer func() { msgID = origMsgID }()
+const msgIDPlaceholder = "00000000-0000-0000-0000-000000000000"
 
+func TestRPCMessage(t *testing.T) {
 	tt := []struct {
 		name    string
-		methods []RPCMethod
-		msg     *RPCMessage
+		methods []netconf.RPCMethod
+		msg     *netconf.RPCMessage
 		xml     []byte
 	}{
 		{
 			name:    "getconfig",
-			methods: []RPCMethod{MethodGetConfig("running")},
-			msg: &RPCMessage{
-				Methods: []RPCMethod{RawMethod("<get-config><source><running/></source></get-config>")},
+			methods: []netconf.RPCMethod{netconf.MethodGetConfig("running")},
+			msg: &netconf.RPCMessage{
+				Methods: []netconf.RPCMethod{netconf.RawMethod("<get-config><source><running/></source></get-config>")},
 			},
 			xml: []byte(`<rpc message-id="00000000-0000-0000-0000-000000000000" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><get-config><source><running/></source></get-config></rpc>`),
 		},
 		{
 			name:    "empty",
-			methods: []RPCMethod{},
-			msg: &RPCMessage{
-				Methods: []RPCMethod{},
+			methods: []netconf.RPCMethod{},
+			msg: &netconf.RPCMessage{
+				Methods: []netconf.RPCMethod{},
 			},
 			xml: []byte(`<rpc message-id="00000000-0000-0000-0000-000000000000" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"></rpc>`),
 		},
@@ -46,9 +48,13 @@ func TestRPCMessage(t *testing.T) {
 
 	for _, tc := range tt {
 		t.Run(tc.name, func(t *testing.T) {
-			msg := NewRPCMessage(tc.methods)
-			if !cmp.Equal(msg, tc.msg, cmpopts.IgnoreFields(RPCMessage{}, "MessageID")) {
+			msg := netconf.NewRPCMessage(tc.methods)
+			if !cmp.Equal(msg, tc.msg, cmpopts.IgnoreFields(netconf.RPCMessage{}, "MessageID")) {
 				t.Errorf("unexpected rpc message:\n%s", cmp.Diff(tc.msg, msg))
+			}
+
+			if _, err := uuid.Parse(msg.MessageID); err != nil {
+				t.Errorf("message-id %q is not a valid UUID: %v", msg.MessageID, err)
 			}
 
 			xmlOut, err := xml.Marshal(msg)
@@ -56,6 +62,7 @@ func TestRPCMessage(t *testing.T) {
 				t.Fatalf("failed to marshal xml: %v", err)
 			}
 
+			xmlOut = bytes.Replace(xmlOut, []byte(msg.MessageID), []byte(msgIDPlaceholder), 1)
 			if !bytes.Equal(xmlOut, tc.xml) {
 				t.Fatalf("unexpected xml output (want %q, got %q)", tc.xml, xmlOut)
 			}
@@ -63,8 +70,17 @@ func TestRPCMessage(t *testing.T) {
 	}
 }
 
+// TestRPCMessageIDUnique verifies that each RPC message gets a distinct message-id
+func TestRPCMessageIDUnique(t *testing.T) {
+	first := netconf.NewRPCMessage(nil)
+	second := netconf.NewRPCMessage(nil)
+	if first.MessageID == second.MessageID {
+		t.Errorf("got the same message-id twice: %s", first.MessageID)
+	}
+}
+
 func TestRPCErrorError(t *testing.T) {
-	rpcErr := RPCError{
+	rpcErr := netconf.RPCError{
 		Severity: "lol",
 		Message:  "cats",
 	}
@@ -79,7 +95,7 @@ func TestRPCErrorError(t *testing.T) {
 func TestMethodLock(t *testing.T) {
 	expected := "<lock><target><what.target/></target></lock>"
 
-	mLock := MethodLock("what.target")
+	mLock := netconf.MethodLock("what.target")
 	if mLock.MarshalMethod() != expected {
 		t.Errorf("got %s, expected %s", mLock, expected)
 	}
@@ -88,7 +104,7 @@ func TestMethodLock(t *testing.T) {
 func TestMethodUnlock(t *testing.T) {
 	expected := "<unlock><target><what.target/></target></unlock>"
 
-	mUnlock := MethodUnlock("what.target")
+	mUnlock := netconf.MethodUnlock("what.target")
 	if mUnlock.MarshalMethod() != expected {
 		t.Errorf("got %s, expected %s", mUnlock, expected)
 	}
@@ -97,60 +113,39 @@ func TestMethodUnlock(t *testing.T) {
 func TestMethodGetConfig(t *testing.T) {
 	expected := "<get-config><source><what.target/></source></get-config>"
 
-	mGetConfig := MethodGetConfig("what.target")
+	mGetConfig := netconf.MethodGetConfig("what.target")
 	if mGetConfig.MarshalMethod() != expected {
 		t.Errorf("got %s, expected %s", mGetConfig, expected)
 	}
 }
 
-// TestUUIDLength verifies that UUID length is cor([a-zA-Z]|\d|-)rect
-func TestUUIDLength(t *testing.T) {
-	expectedLength := 36
-
-	u := uuid()
-	actualLength := len(u)
-	t.Logf("got UUID: %s", u)
-	if actualLength != expectedLength {
-		t.Errorf("got wrong length UUID. Expected %d, got %d", expectedLength, actualLength)
-	}
+// replyTransport is a fake Transport that records the sent request
+// and returns a fixed reply.
+type replyTransport struct {
+	sent  []byte
+	reply []byte
 }
 
-// TestUUIDChat verifies that UUID contains ASCII letter/number and delimiter
-func TestUUIDChar(t *testing.T) {
-	//validChars := regexp.MustCompile("([a-zA-Z]|\\d|-)")
+func (rt *replyTransport) Send(data []byte) error {
+	rt.sent = data
 
-	valid := func(i int) bool {
-		// A-Z
-		if i >= 65 && i <= 90 {
-			return true
-		}
+	return nil
+}
 
-		// a-z
-		if i >= 97 && i <= 122 {
-			return true
-		}
+func (rt *replyTransport) Receive() ([]byte, error) {
+	return rt.reply, nil
+}
 
-		// 0-9
-		if i >= 48 && i <= 57 {
-			return true
-		}
+func (rt *replyTransport) Close() error {
+	return nil
+}
 
-		// -
-		if i == 45 {
-			return true
-		}
+func (rt *replyTransport) ReceiveHello() (*netconf.HelloMessageReceive, error) {
+	return &netconf.HelloMessageReceive{}, nil
+}
 
-		return false
-	}
-
-	u := uuid()
-
-	for _, v := range u {
-		if !valid(int(v)) {
-			t.Errorf("invalid char %s", string(v))
-
-		}
-	}
+func (rt *replyTransport) SendHello(*netconf.HelloMessageSend) error {
+	return nil
 }
 
 var RPCReplytests = []struct {
@@ -223,17 +218,43 @@ configuration check-out failed: (missing mandatory statements)
 	},
 }
 
-func TestNewRPCReply(t *testing.T) {
+func TestSessionExecReply(t *testing.T) {
 	for _, tc := range RPCReplytests {
-		reply, err := newRPCReply([]byte(tc.rawXML), false, "101")
+		trans := &replyTransport{reply: []byte(tc.rawXML)}
+		sess := netconf.NewSession(trans)
+
+		reply, err := sess.Exec(netconf.MethodGetConfig("running"))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if reply.RawReply != tc.rawXML {
-			t.Errorf("newRPCReply(%q) did not set RawReply to input, got %q", tc.rawXML, reply.RawReply)
+			t.Errorf("Exec(%q) did not set RawReply to input, got %q", tc.rawXML, reply.RawReply)
 		}
-		if reply.MessageID != "101" {
-			t.Errorf("newRPCReply(%q) did not set message-id to input, got %q", "101", reply.MessageID)
+		if reply.MessageID == "" ||
+			!bytes.Contains(trans.sent, []byte(`message-id="`+reply.MessageID+`"`)) {
+			t.Errorf("Exec(%q) did not set message-id of the request, got %q", tc.rawXML, reply.MessageID)
 		}
+	}
+}
+
+func TestSessionExecReplyErrOnWarning(t *testing.T) {
+	trans := &replyTransport{reply: []byte(`
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+<rpc-error>
+<error-severity>warning</error-severity>
+<error-message>statement not found</error-message>
+</rpc-error>
+<ok/>
+</rpc-reply>`)}
+	sess := netconf.NewSession(trans)
+	sess.ErrOnWarning = true
+
+	_, err := sess.Exec(netconf.MethodGetConfig("running"))
+	var rpcErr *netconf.RPCError
+	if !errors.As(err, &rpcErr) {
+		t.Fatalf("expected *RPCError, got %v", err)
+	}
+	if rpcErr.Severity != "warning" {
+		t.Errorf("expected warning severity, got %q", rpcErr.Severity)
 	}
 }
